@@ -60,6 +60,7 @@ fun AppIcon(
     iconSize: Dp,
     showLabel: Boolean,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -92,6 +93,7 @@ fun AppIcon(
         label = "iconScale"
     )
     val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnLongClick by rememberUpdatedState(onLongClick)
 
     Column(
         modifier = modifier
@@ -107,7 +109,8 @@ fun AppIcon(
                         tryAwaitRelease()
                         pressed = false
                     },
-                    onTap = { currentOnClick() }
+                    onTap = { currentOnClick() },
+                    onLongPress = { currentOnLongClick?.invoke() }
                 )
             },
         horizontalAlignment = Alignment.CenterHorizontally

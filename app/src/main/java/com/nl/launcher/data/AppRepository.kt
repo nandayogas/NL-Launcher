@@ -2,6 +2,7 @@ package com.nl.launcher.data
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.net.Uri
@@ -10,9 +11,12 @@ import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+enum class AppCategory { SOCIAL, PRODUCTIVITY, GAME, MEDIA, OTHER }
+
 data class AppInfo(
     val packageName: String,
-    val label: String
+    val label: String,
+    val category: AppCategory
 )
 
 class AppRepository(private val context: Context) {
@@ -24,14 +28,20 @@ class AppRepository(private val context: Context) {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         queryActivities(intent)
             .filter { it.activityInfo.packageName != context.packageName }
-            .map { AppInfo(it.activityInfo.packageName, it.loadLabel(pm).toString()) }
+            .map { info ->
+                AppInfo(
+                    packageName = info.activityInfo.packageName,
+                    label = info.loadLabel(pm).toString(),
+                    category = categoryOf(info.activityInfo.applicationInfo)
+                )
+            }
             .distinctBy { it.packageName }
             .sortedBy { it.label.lowercase() }
     }
 
     /**
      * Dock default: dialer, SMS, kamera, browser jika terpasang.
-     * Sisanya diisi dari daftar aplikasi biasa. Bisa diatur di Tahap 5.
+     * Sisanya diisi dari daftar aplikasi biasa.
      */
     suspend fun resolveDockApps(apps: List<AppInfo>): List<AppInfo> = withContext(Dispatchers.IO) {
         val candidates = listOf(
@@ -50,6 +60,16 @@ class AppRepository(private val context: Context) {
         val rest = apps.filter { app -> picked.none { it.packageName == app.packageName } }
 
         (picked + rest).take(DOCK_SIZE)
+    }
+
+    private fun categoryOf(info: ApplicationInfo): AppCategory = when (info.category) {
+        ApplicationInfo.CATEGORY_SOCIAL, ApplicationInfo.CATEGORY_NEWS -> AppCategory.SOCIAL
+        ApplicationInfo.CATEGORY_PRODUCTIVITY -> AppCategory.PRODUCTIVITY
+        ApplicationInfo.CATEGORY_GAME -> AppCategory.GAME
+        ApplicationInfo.CATEGORY_AUDIO,
+        ApplicationInfo.CATEGORY_VIDEO,
+        ApplicationInfo.CATEGORY_IMAGE -> AppCategory.MEDIA
+        else -> AppCategory.OTHER
     }
 
     @Suppress("DEPRECATION")

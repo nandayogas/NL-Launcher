@@ -1,8 +1,12 @@
 package com.nl.launcher.ui.home
 
+import android.app.Activity
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -30,13 +34,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.provides
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.provides
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -51,16 +56,33 @@ import com.nl.launcher.data.AppearancePreferences
 import com.nl.launcher.data.DoubleTapAction
 import com.nl.launcher.data.DrawerPreferences
 import com.nl.launcher.data.GesturePreferences
+import com.nl.launcher.data.NativeWidgetKind
+import com.nl.launcher.data.PlacedWidget
 import com.nl.launcher.data.SortMode
+import com.nl.launcher.data.WidgetPreferences
 import com.nl.launcher.data.launchApp
+import com.nl.launcher.ui.control.QuickControlsSheet
 import com.nl.launcher.ui.drawer.AppDrawer
 import com.nl.launcher.ui.studio.PersonalizationStudio
 import com.nl.launcher.ui.theme.LocalAppearance
 import com.nl.launcher.ui.theme.NlColors
+import com.nl.launcher.ui.widgets.ProviderItem
+import com.nl.launcher.ui.widgets.WidgetHostManager
+import com.nl.launcher.ui.widgets.WidgetLayer
+import com.nl.launcher.ui.widgets.WidgetPickerSheet
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Jumlah baris ikon per halaman Home. Kolom diatur di Personalization Studio. */
 private const val HOME_ROWS = 4
+
+/** Ukuran awal widget bawaan dalam dp. */
+private fun nativeSize(kind: NativeWidgetKind): Pair<Float, Float> = when (kind) {
+    NativeWidgetKind.CLOCK -> 200f to 110f
+    NativeWidgetKind.BATTERY -> 180f to 120f
+    NativeWidgetKind.CALENDAR -> 280f to 300f
+}
 
 @Composable
 fun HomeScreen() {
@@ -86,6 +108,8 @@ private fun HomeContent(appearancePrefs: AppearancePreferences) {
     val repository = remember(context) { AppRepository(context.applicationContext) }
     val prefs = remember(context) { DrawerPreferences(context.applicationContext) }
     val gestures = remember(context) { GesturePreferences(context.applicationContext) }
+    val widgetPrefs = remember(context) { WidgetPreferences(context.applicationContext) }
+    val hostManager = remember(context) { WidgetHostManager(context) }
 
     val allApps by produceState(initialValue = emptyList<AppInfo>(), key1 = repository) {
         value = repository.loadLaunchableApps()
@@ -96,6 +120,11 @@ private fun HomeContent(appearancePrefs: AppearancePreferences) {
     val sortMode by prefs.sortMode.collectAsState(initial = SortMode.AZ)
     val doubleTapAction by gestures.doubleTapAction.collectAsState(initial = DoubleTapAction.NONE)
     val currentDoubleTap by rememberUpdatedState(doubleTapAction)
+    val widgets by widgetPrefs.placed.collectAsState(initial = emptyList())
+
+    val providers by produceState(initialValue = emptyList<ProviderItem>(), key1 = hostManager) {
+        value = withContext(Dispatchers.IO) { hostManager.providerItems(context.packageManager) }
+    }
 
     val visibleApps = remember(allApps, hidden) {
         allApps.filter { it.packageName !in hidden }
@@ -120,7 +149,14 @@ private fun HomeContent(appearancePrefs: AppearancePreferences) {
     var focusSearch by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var studioOpen by remember { mutableStateOf(false) }
+    var editWidgets by remember { mutableStateOf(false) }
+    var showPicker by remember { mutableStateOf(false) }
+    var showControls by remember { mutableStateOf(false) }
     val showDrawer by remember { derivedStateOf { drawerProgress.value > 0f } }
+
+    // Widget aplikasi yang sedang dalam proses bind atau konfigurasi.
+    var pendingAppWidgetId by remember { mutableIntStateOf(-1) }
+    var pendingProvider by remember { mutableStateOf<AppWidgetProviderInfo?>(null) }
 
     fun openDrawer(withSearch: Boolean) {
         drawerOpen = true
@@ -138,13 +174,111 @@ private fun HomeContent(appearancePrefs: AppearancePreferences) {
         }
     }
 
+    fun placeWidget(kind: NativeWidgetKind?, appWidgetId: Int, provider: String?, width: Float, height: Float) {
+        val offset = 24f + (widgets.size % 4) * 16f
+        scope.launch {
+            widgetPrefs.update { list ->
+                list + PlacedWidget(
+                    id = System.currentTimeMillis(),
+                    appWidgetId = appWidgetId,
+                    kind = kind,
+                    provider = provider,
+                    x = offset,
+                    y = offset,
+                    width = width,
+                    height = height
+                )
+            }
+        }
+    }
+
+    fun placeProvider(appWidgetId: Int, info: AppWidgetProviderInfo) {
+        val width = info.minWidth.coerceAtLeast(120).toFloat()
+        val height = info.minHeight.coerceAtLeast(80).toFloat()
+        placeWidget(null, appWidgetId, info.provider.flattenToString(), width, height)
+        pendingAppWidgetId = -1
+        pendingProvider = null
+    }
+
+    fun cancelPending() {
+        if (pendingAppWidgetId >= 0) hostManager.release(pendingAppWidgetId)
+        pendingAppWidgetId = -1
+        pendingProvider = null
+    }
+
+    val configureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val info = pendingProvider
+        if (result.resultCode == Activity.RESULT_OK && info != null) {
+            placeProvider(pendingAppWidgetId, info)
+        } else {
+            cancelPending()
+        }
+    }
+
+    fun continueAfterBind(appWidgetId: Int, info: AppWidgetProviderInfo) {
+        val configure = info.configure
+        if (configure != null) {
+            configureLauncher.launch(hostManager.configureIntent(appWidgetId, configure))
+        } else {
+            placeProvider(appWidgetId, info)
+        }
+    }
+
+    val bindLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val info = pendingProvider
+        if (result.resultCode == Activity.RESULT_OK && info != null) {
+            continueAfterBind(pendingAppWidgetId, info)
+        } else {
+            cancelPending()
+        }
+    }
+
+    fun startAddProvider(item: ProviderItem) {
+        val id = hostManager.allocateId()
+        pendingAppWidgetId = id
+        pendingProvider = item.info
+        if (hostManager.bindIfAllowed(id, item.info.provider)) {
+            continueAfterBind(id, item.info)
+        } else {
+            bindLauncher.launch(hostManager.bindIntent(id, item.info.provider))
+        }
+    }
+
     // Tombol kembali menutup lapisan paling atas dulu, bukan keluar dari Home.
     BackHandler(enabled = studioOpen) { studioOpen = false }
     BackHandler(enabled = drawerOpen && !studioOpen) { closeDrawer() }
+    BackHandler(enabled = editWidgets && !drawerOpen && !studioOpen) { editWidgets = false }
 
     val onLaunch: (AppInfo) -> Unit = { app ->
         scope.launch { prefs.recordLaunch(app.packageName) }
         launchApp(context, app.packageName)
+    }
+
+    val onPlaceWidget: (Long, Float, Float) -> Unit = { id, x, y ->
+        scope.launch {
+            widgetPrefs.update { list ->
+                list.map { if (it.id == id) it.copy(x = x, y = y) else it }
+            }
+        }
+    }
+
+    val onSizeWidget: (Long, Float, Float) -> Unit = { id, width, height ->
+        scope.launch {
+            widgetPrefs.update { list ->
+                list.map { if (it.id == id) it.copy(width = width, height = height) else it }
+            }
+        }
+    }
+
+    val onRemoveWidget: (PlacedWidget) -> Unit = { widget ->
+        scope.launch {
+            widgetPrefs.update { list -> list.filterNot { it.id == widget.id } }
+            if (widget.appWidgetId >= 0) hostManager.release(widget.appWidgetId)
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -219,16 +353,30 @@ private fun HomeContent(appearancePrefs: AppearancePreferences) {
         ) {
             ClockHeader()
 
-            HorizontalPager(
-                state = pagerState,
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-            ) { page ->
-                AppPage(
-                    apps = pages.getOrElse(page) { emptyList() },
-                    columns = appearance.homeColumns,
-                    onLaunch = onLaunch
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
+                    AppPage(
+                        apps = pages.getOrElse(page) { emptyList() },
+                        columns = appearance.homeColumns,
+                        onLaunch = onLaunch
+                    )
+                }
+
+                WidgetLayer(
+                    widgets = widgets,
+                    editMode = editWidgets,
+                    hostManager = hostManager,
+                    onPlace = onPlaceWidget,
+                    onSize = onSizeWidget,
+                    onRemove = onRemoveWidget,
+                    onDone = { editWidgets = false }
                 )
             }
 
@@ -327,18 +475,50 @@ private fun HomeContent(appearancePrefs: AppearancePreferences) {
                 showMenu = false
                 openDrawer(withSearch = true)
             },
+            onAddWidget = {
+                showMenu = false
+                showPicker = true
+            },
+            onEditWidgets = {
+                showMenu = false
+                editWidgets = true
+            },
+            onOpenStudio = {
+                showMenu = false
+                studioOpen = true
+            },
+            onOpenControls = {
+                showMenu = false
+                showControls = true
+            },
             onOpenHomeSettings = {
                 showMenu = false
                 context.startActivity(
                     Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             },
-            onOpenStudio = {
-                showMenu = false
-                studioOpen = true
-            },
             onDismiss = { showMenu = false }
         )
+    }
+
+    if (showPicker) {
+        WidgetPickerSheet(
+            providers = providers,
+            onPickNative = { kind ->
+                showPicker = false
+                val (width, height) = nativeSize(kind)
+                placeWidget(kind, -1, null, width, height)
+            },
+            onPickProvider = { item ->
+                showPicker = false
+                startAddProvider(item)
+            },
+            onDismiss = { showPicker = false }
+        )
+    }
+
+    if (showControls) {
+        QuickControlsSheet(onDismiss = { showControls = false })
     }
 }
 

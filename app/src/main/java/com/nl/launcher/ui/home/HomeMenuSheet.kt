@@ -25,8 +25,11 @@ fun HomeMenuSheet(
     onDoubleTapChange: (DoubleTapAction) -> Unit,
     onOpenDrawer: () -> Unit,
     onOpenSearch: () -> Unit,
-    onOpenHomeSettings: () -> Unit,
+    onAddWidget: () -> Unit,
+    onEditWidgets: () -> Unit,
     onOpenStudio: () -> Unit,
+    onOpenControls: () -> Unit,
+    onOpenHomeSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
@@ -49,7 +52,10 @@ fun HomeMenuSheet(
 
             MenuRow(label = "Buka App Drawer", onClick = onOpenDrawer)
             MenuRow(label = "Pencarian", onClick = onOpenSearch)
+            MenuRow(label = "Tambah widget", onClick = onAddWidget)
+            MenuRow(label = "Atur widget", onClick = onEditWidgets)
             MenuRow(label = "Personalisasi", onClick = onOpenStudio)
+            MenuRow(label = "Kontrol cepat", onClick = onOpenControls)
             MenuRow(label = "Pengaturan Home Android", onClick = onOpenHomeSettings)
 
             Spacer(Modifier.height(20.dp))

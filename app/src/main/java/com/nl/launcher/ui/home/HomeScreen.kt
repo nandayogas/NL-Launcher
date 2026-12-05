@@ -37,7 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.*
+import androidx.compose.runtime.provides
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -61,7 +61,10 @@ import com.nl.launcher.data.PlacedWidget
 import com.nl.launcher.data.SortMode
 import com.nl.launcher.data.WidgetPreferences
 import com.nl.launcher.data.launchApp
+import com.nl.launcher.data.LauncherPreferences
 import com.nl.launcher.ui.control.QuickControlsSheet
+import com.nl.launcher.ui.onboarding.OnboardingScreen
+import com.nl.launcher.ui.settings.NlControlScreen
 import com.nl.launcher.ui.drawer.AppDrawer
 import com.nl.launcher.ui.studio.PersonalizationStudio
 import com.nl.launcher.ui.theme.LocalAppearance
@@ -89,15 +92,32 @@ fun HomeScreen() {
     val context = LocalContext.current
     val appearancePrefs = remember(context) { AppearancePreferences(context.applicationContext) }
     val appearance by appearancePrefs.appearance.collectAsState(initial = Appearance())
+    val launcherPrefs = remember(context) { LauncherPreferences(context.applicationContext) }
+    val onboardingDone by launcherPrefs.onboardingDone.collectAsState(initial = null)
+    val scope = rememberCoroutineScope()
 
     CompositionLocalProvider(LocalAppearance provides appearance) {
-        HomeContent(appearancePrefs = appearancePrefs)
+        when (onboardingDone) {
+            // Menunggu data tersimpan agar tidak berkedip ke onboarding.
+            null -> Box(modifier = Modifier.fillMaxSize().background(NlColors.Obsidian))
+            false -> OnboardingScreen(
+                appearancePrefs = appearancePrefs,
+                onFinish = { scope.launch { launcherPrefs.setOnboardingDone(true) } }
+            )
+            true -> HomeContent(
+                appearancePrefs = appearancePrefs,
+                onReplayOnboarding = { scope.launch { launcherPrefs.setOnboardingDone(false) } }
+            )
+        }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HomeContent(appearancePrefs: AppearancePreferences) {
+private fun HomeContent(
+    appearancePrefs: AppearancePreferences,
+    onReplayOnboarding: () -> Unit
+) {
     val context = LocalContext.current
     val appearance = LocalAppearance.current
     val scope = rememberCoroutineScope()
@@ -149,6 +169,7 @@ private fun HomeContent(appearancePrefs: AppearancePreferences) {
     var focusSearch by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var studioOpen by remember { mutableStateOf(false) }
+    var nlControlOpen by remember { mutableStateOf(false) }
     var editWidgets by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(false) }
@@ -250,6 +271,7 @@ private fun HomeContent(appearancePrefs: AppearancePreferences) {
 
     // Tombol kembali menutup lapisan paling atas dulu, bukan keluar dari Home.
     BackHandler(enabled = studioOpen) { studioOpen = false }
+    BackHandler(enabled = nlControlOpen && !studioOpen) { nlControlOpen = false }
     BackHandler(enabled = drawerOpen && !studioOpen) { closeDrawer() }
     BackHandler(enabled = editWidgets && !drawerOpen && !studioOpen) { editWidgets = false }
 
@@ -422,6 +444,32 @@ private fun HomeContent(appearancePrefs: AppearancePreferences) {
         }
 
         AnimatedVisibility(
+            visible = nlControlOpen,
+            modifier = Modifier.fillMaxSize(),
+            enter = fadeIn(tween(240)) +
+                slideInVertically(tween(320, easing = FastOutSlowInEasing)) { it / 8 },
+            exit = fadeOut(tween(200)) +
+                slideOutVertically(tween(260)) { it / 8 }
+        ) {
+            NlControlScreen(
+                appearance = appearance,
+                columns = columns,
+                sortMode = sortMode,
+                doubleTapAction = doubleTapAction,
+                hiddenCount = hidden.size,
+                onColumnsChange = { value -> scope.launch { prefs.setGridColumns(value) } },
+                onSortChange = { mode -> scope.launch { prefs.setSortMode(mode) } },
+                onDoubleTapChange = { action -> scope.launch { gestures.setDoubleTapAction(action) } },
+                onOpenStudio = { studioOpen = true },
+                onReplayOnboarding = {
+                    nlControlOpen = false
+                    onReplayOnboarding()
+                },
+                onClose = { nlControlOpen = false }
+            )
+        }
+
+        AnimatedVisibility(
             visible = studioOpen,
             modifier = Modifier.fillMaxSize(),
             enter = fadeIn(tween(240)) +
@@ -482,6 +530,10 @@ private fun HomeContent(appearancePrefs: AppearancePreferences) {
             onEditWidgets = {
                 showMenu = false
                 editWidgets = true
+            },
+            onOpenNlControl = {
+                showMenu = false
+                nlControlOpen = true
             },
             onOpenStudio = {
                 showMenu = false

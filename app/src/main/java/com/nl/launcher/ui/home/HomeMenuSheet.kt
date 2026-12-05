@@ -27,6 +27,7 @@ fun HomeMenuSheet(
     onOpenSearch: () -> Unit,
     onAddWidget: () -> Unit,
     onEditWidgets: () -> Unit,
+    onOpenNlControl: () -> Unit,
     onOpenStudio: () -> Unit,
     onOpenControls: () -> Unit,
     onOpenHomeSettings: () -> Unit,
@@ -54,6 +55,7 @@ fun HomeMenuSheet(
             MenuRow(label = "Pencarian", onClick = onOpenSearch)
             MenuRow(label = "Tambah widget", onClick = onAddWidget)
             MenuRow(label = "Atur widget", onClick = onEditWidgets)
+            MenuRow(label = "NL Control", onClick = onOpenNlControl)
             MenuRow(label = "Personalisasi", onClick = onOpenStudio)
             MenuRow(label = "Kontrol cepat", onClick = onOpenControls)
             MenuRow(label = "Pengaturan Home Android", onClick = onOpenHomeSettings)

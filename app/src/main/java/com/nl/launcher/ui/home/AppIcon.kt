@@ -42,20 +42,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.nl.launcher.data.AppInfo
+import com.nl.launcher.data.IconPacks
 import com.nl.launcher.data.IconShape
 import com.nl.launcher.ui.theme.LocalAppearance
 import com.nl.launcher.ui.theme.NlColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Cache ikon sederhana agar scroll halaman tidak memuat ulang ikon yang sama. */
+/** Cache ikon yang sudah dimuat. Kuncinya memuat icon pack dan package aplikasi. */
 object IconCache {
     private val cache = LruCache<String, ImageBitmap>(200)
 
-    fun get(packageName: String): ImageBitmap? = cache.get(packageName)
+    fun get(key: String): ImageBitmap? = cache.get(key)
 
-    fun put(packageName: String, bitmap: ImageBitmap) {
-        cache.put(packageName, bitmap)
+    fun put(key: String, bitmap: ImageBitmap) {
+        cache.put(key, bitmap)
     }
 }
 
@@ -80,21 +81,23 @@ fun AppIcon(
     val size = iconSize * appearance.iconScale
     val shape = shapeFor(appearance.iconShape)
     val labelSize = (MaterialTheme.typography.labelSmall.fontSize.value * appearance.labelScale).sp
+    val pack = appearance.iconPack
+    val cacheKey = "${pack.orEmpty()}|${app.packageName}"
 
     val bitmap by produceState<ImageBitmap?>(
-        initialValue = IconCache.get(app.packageName),
-        key1 = app.packageName
+        initialValue = IconCache.get(cacheKey),
+        key1 = cacheKey
     ) {
         if (value == null) {
             val loaded = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.packageManager
-                        .getApplicationIcon(app.packageName)
+                    val fromPack = pack?.let { IconPacks.loadIcon(context, it, app.packageName) }
+                    (fromPack ?: context.packageManager.getApplicationIcon(app.packageName))
                         .toBitmap(192, 192)
                         .asImageBitmap()
                 }.getOrNull()
             }
-            if (loaded != null) IconCache.put(app.packageName, loaded)
+            if (loaded != null) IconCache.put(cacheKey, loaded)
             value = loaded
         }
     }

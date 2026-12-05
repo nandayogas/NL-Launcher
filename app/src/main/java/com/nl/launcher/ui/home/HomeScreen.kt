@@ -56,6 +56,7 @@ import com.nl.launcher.data.AppearancePreferences
 import com.nl.launcher.data.DoubleTapAction
 import com.nl.launcher.data.DrawerPreferences
 import com.nl.launcher.data.GesturePreferences
+import com.nl.launcher.data.IconPacks
 import com.nl.launcher.data.NativeWidgetKind
 import com.nl.launcher.data.PlacedWidget
 import com.nl.launcher.data.SortMode
@@ -144,6 +145,10 @@ private fun HomeContent(
 
     val providers by produceState(initialValue = emptyList<ProviderItem>(), key1 = hostManager) {
         value = withContext(Dispatchers.IO) { hostManager.providerItems(context.packageManager) }
+    }
+
+    val iconPacks by produceState(initialValue = emptyList<IconPacks.PackInfo>()) {
+        value = withContext(Dispatchers.IO) { IconPacks.installed(context.packageManager) }
     }
 
     val visibleApps = remember(allApps, hidden) {
@@ -504,6 +509,10 @@ private fun HomeContent(
                 onBlur = { value ->
                     scope.launch { appearancePrefs.setBlurIntensity(value) }
                 },
+                iconPacks = iconPacks,
+                onThemeMode = { mode -> scope.launch { appearancePrefs.setThemeMode(mode) } },
+                onAccent = { accent -> scope.launch { appearancePrefs.setAccent(accent) } },
+                onIconPack = { pkg -> scope.launch { appearancePrefs.setIconPack(pkg) } },
                 onClose = { studioOpen = false }
             )
         }

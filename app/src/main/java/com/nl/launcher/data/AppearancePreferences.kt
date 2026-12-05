@@ -21,6 +21,19 @@ enum class IconShape(val label: String) {
     SQUIRCLE("Squircle")
 }
 
+enum class ThemeMode(val label: String) {
+    SYSTEM("Sistem"),
+    DARK("Gelap"),
+    LIGHT("Terang")
+}
+
+enum class AccentColor(val label: String) {
+    CYAN("Cyan"),
+    ORANGE("Oranye"),
+    PINK("Pink"),
+    GOLD("Emas")
+}
+
 data class Appearance(
     val wallpaperPath: String? = null,
     val iconScale: Float = 1f,
@@ -28,7 +41,11 @@ data class Appearance(
     val labelScale: Float = 1f,
     val homeColumns: Int = 4,
     val dockSlots: Int = 4,
-    val blurIntensity: Float = 0.6f
+    val blurIntensity: Float = 0.6f,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val accent: AccentColor = AccentColor.CYAN,
+    /** Package icon pack yang dipakai. Null = ikon asli aplikasi. */
+    val iconPack: String? = null
 )
 
 const val ICON_SCALE_MIN = 0.8f
@@ -49,6 +66,9 @@ class AppearancePreferences(private val context: Context) {
     private val homeColumnsKey = intPreferencesKey("home_columns")
     private val dockSlotsKey = intPreferencesKey("dock_slots")
     private val blurKey = floatPreferencesKey("blur_intensity")
+    private val themeModeKey = stringPreferencesKey("theme_mode")
+    private val accentKey = stringPreferencesKey("accent")
+    private val iconPackKey = stringPreferencesKey("icon_pack")
 
     val appearance: Flow<Appearance> = context.appearanceDataStore.data.map { prefs ->
         Appearance(
@@ -60,7 +80,14 @@ class AppearancePreferences(private val context: Context) {
             labelScale = (prefs[labelScaleKey] ?: 1f).coerceIn(LABEL_SCALE_MIN, LABEL_SCALE_MAX),
             homeColumns = (prefs[homeColumnsKey] ?: 4).coerceIn(4, 5),
             dockSlots = (prefs[dockSlotsKey] ?: 4).coerceIn(3, 5),
-            blurIntensity = (prefs[blurKey] ?: 0.6f).coerceIn(0f, 1f)
+            blurIntensity = (prefs[blurKey] ?: 0.6f).coerceIn(0f, 1f),
+            themeMode = prefs[themeModeKey]
+                ?.let { name -> runCatching { ThemeMode.valueOf(name) }.getOrNull() }
+                ?: ThemeMode.SYSTEM,
+            accent = prefs[accentKey]
+                ?.let { name -> runCatching { AccentColor.valueOf(name) }.getOrNull() }
+                ?: AccentColor.CYAN,
+            iconPack = prefs[iconPackKey]
         )
     }
 
@@ -94,6 +121,14 @@ class AppearancePreferences(private val context: Context) {
     suspend fun setHomeColumns(columns: Int) = put(homeColumnsKey, columns.coerceIn(4, 5))
     suspend fun setDockSlots(slots: Int) = put(dockSlotsKey, slots.coerceIn(3, 5))
     suspend fun setBlurIntensity(value: Float) = put(blurKey, value.coerceIn(0f, 1f))
+    suspend fun setThemeMode(mode: ThemeMode) = put(themeModeKey, mode.name)
+    suspend fun setAccent(accent: AccentColor) = put(accentKey, accent.name)
+
+    suspend fun setIconPack(packageName: String?) {
+        context.appearanceDataStore.edit { prefs ->
+            if (packageName == null) prefs.remove(iconPackKey) else prefs[iconPackKey] = packageName
+        }
+    }
 
     private suspend fun <T> put(key: Preferences.Key<T>, value: T) {
         context.appearanceDataStore.edit { prefs -> prefs[key] = value }

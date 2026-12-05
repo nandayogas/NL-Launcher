@@ -42,7 +42,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.nl.launcher.data.AccentColor
 import com.nl.launcher.data.Appearance
+import com.nl.launcher.data.IconPacks
+import com.nl.launcher.data.ThemeMode
 import com.nl.launcher.data.AppInfo
 import com.nl.launcher.data.ICON_SCALE_MAX
 import com.nl.launcher.data.ICON_SCALE_MIN
@@ -67,6 +70,10 @@ fun PersonalizationStudio(
     onHomeColumns: (Int) -> Unit,
     onDockSlots: (Int) -> Unit,
     onBlur: (Float) -> Unit,
+    iconPacks: List<IconPacks.PackInfo>,
+    onThemeMode: (ThemeMode) -> Unit,
+    onAccent: (AccentColor) -> Unit,
+    onIconPack: (String?) -> Unit,
     onClose: () -> Unit
 ) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -229,6 +236,40 @@ fun PersonalizationStudio(
             range = 0f..1f,
             onChange = onBlur
         )
+
+        Spacer(Modifier.height(16.dp))
+
+        ChoiceRow(
+            title = "Mode tampilan",
+            options = ThemeMode.entries.toList(),
+            selected = appearance.themeMode,
+            label = { it.label },
+            onSelect = onThemeMode
+        )
+        ChoiceRow(
+            title = "Warna aksen",
+            options = AccentColor.entries.toList(),
+            selected = appearance.accent,
+            label = { it.label },
+            onSelect = onAccent
+        )
+        ChoiceRow(
+            title = "Icon pack",
+            options = listOf<String?>(null) + iconPacks.map { it.packageName },
+            selected = appearance.iconPack,
+            label = { pkg ->
+                if (pkg == null) "Bawaan" else iconPacks.find { it.packageName == pkg }?.label ?: pkg
+            },
+            onSelect = onIconPack
+        )
+        if (iconPacks.isEmpty()) {
+            Text(
+                text = "Belum ada icon pack terpasang. Pasang icon pack dari Play Store untuk memakainya.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NlColors.Silver,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
 
         Spacer(Modifier.height(32.dp))
     }

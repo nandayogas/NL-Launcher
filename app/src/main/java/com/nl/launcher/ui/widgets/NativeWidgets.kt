@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nl.launcher.data.NativeWidgetKind
 import com.nl.launcher.ui.theme.NlColors
+import com.nl.launcher.util.buildCalendarWeeks
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -153,7 +154,7 @@ private fun CalendarWidget(modifier: Modifier) {
         SimpleDateFormat("MMMM yyyy", locale).format(firstOfMonth.time)
             .replaceFirstChar { it.uppercaseChar() }
     }
-    val weeks = remember { buildWeeks(firstOfMonth) }
+    val weeks = remember { buildCalendarWeeks(firstOfMonth) }
     val todayDay = today.get(Calendar.DAY_OF_MONTH)
     val isThisMonth = today.get(Calendar.MONTH) == firstOfMonth.get(Calendar.MONTH) &&
         today.get(Calendar.YEAR) == firstOfMonth.get(Calendar.YEAR)
@@ -209,13 +210,3 @@ private fun CalendarWidget(modifier: Modifier) {
     }
 }
 
-/** Susun hari dalam bulan menjadi baris minggu (Senin di awal), kosong di sel yang tidak termasuk bulan. */
-private fun buildWeeks(firstOfMonth: Calendar): List<List<Int?>> {
-    val cells = mutableListOf<Int?>()
-    val leading = (firstOfMonth.get(Calendar.DAY_OF_WEEK) - Calendar.MONDAY + 7) % 7
-    repeat(leading) { cells.add(null) }
-    val days = firstOfMonth.getActualMaximum(Calendar.DAY_OF_MONTH)
-    for (day in 1..days) cells.add(day)
-    while (cells.size % 7 != 0) cells.add(null)
-    return cells.chunked(7)
-}

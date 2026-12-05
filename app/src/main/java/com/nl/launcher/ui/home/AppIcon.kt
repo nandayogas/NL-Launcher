@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,9 +27,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -37,8 +39,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.nl.launcher.data.AppInfo
+import com.nl.launcher.data.IconShape
+import com.nl.launcher.ui.theme.LocalAppearance
 import com.nl.launcher.ui.theme.NlColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -54,6 +59,12 @@ object IconCache {
     }
 }
 
+private fun shapeFor(shape: IconShape): Shape = when (shape) {
+    IconShape.CIRCLE -> CircleShape
+    IconShape.ROUNDED -> RoundedCornerShape(percent = 22)
+    IconShape.SQUIRCLE -> RoundedCornerShape(percent = 34)
+}
+
 @Composable
 fun AppIcon(
     app: AppInfo,
@@ -64,6 +75,11 @@ fun AppIcon(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val appearance = LocalAppearance.current
+
+    val size = iconSize * appearance.iconScale
+    val shape = shapeFor(appearance.iconShape)
+    val labelSize = (MaterialTheme.typography.labelSmall.fontSize.value * appearance.labelScale).sp
 
     val bitmap by produceState<ImageBitmap?>(
         initialValue = IconCache.get(app.packageName),
@@ -97,7 +113,7 @@ fun AppIcon(
 
     Column(
         modifier = modifier
-            .width(iconSize + if (showLabel) 16.dp else 8.dp)
+            .width(size + if (showLabel) 16.dp else 0.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -116,7 +132,9 @@ fun AppIcon(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(iconSize),
+            modifier = Modifier
+                .size(size)
+                .clip(shape),
             contentAlignment = Alignment.Center
         ) {
             val bmp = bitmap
@@ -131,7 +149,6 @@ fun AppIcon(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(14.dp))
                         .background(NlColors.GraphiteLight)
                 )
             }
@@ -141,7 +158,7 @@ fun AppIcon(
             Spacer(Modifier.height(6.dp))
             Text(
                 text = app.label,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = labelSize),
                 color = NlColors.SoftWhite,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

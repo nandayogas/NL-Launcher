@@ -3,9 +3,14 @@ package com.nl.launcher.ui.home
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -21,6 +26,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -30,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.provides
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -37,24 +44,40 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import com.nl.launcher.data.Appearance
 import com.nl.launcher.data.AppInfo
 import com.nl.launcher.data.AppRepository
+import com.nl.launcher.data.AppearancePreferences
 import com.nl.launcher.data.DoubleTapAction
 import com.nl.launcher.data.DrawerPreferences
 import com.nl.launcher.data.GesturePreferences
 import com.nl.launcher.data.SortMode
 import com.nl.launcher.data.launchApp
 import com.nl.launcher.ui.drawer.AppDrawer
+import com.nl.launcher.ui.studio.PersonalizationStudio
+import com.nl.launcher.ui.theme.LocalAppearance
 import com.nl.launcher.ui.theme.NlColors
 import kotlinx.coroutines.launch
 
-private const val PAGE_SIZE = 16
-private const val COLUMNS = 4
+/** Jumlah baris ikon per halaman Home. Kolom diatur di Personalization Studio. */
+private const val HOME_ROWS = 4
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen() {
     val context = LocalContext.current
+    val appearancePrefs = remember(context) { AppearancePreferences(context.applicationContext) }
+    val appearance by appearancePrefs.appearance.collectAsState(initial = Appearance())
+
+    CompositionLocalProvider(LocalAppearance provides appearance) {
+        HomeContent(appearancePrefs = appearancePrefs)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HomeContent(appearancePrefs: AppearancePreferences) {
+    val context = LocalContext.current
+    val appearance = LocalAppearance.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
@@ -79,12 +102,15 @@ fun HomeScreen() {
     }
     val dockApps by produceState(
         initialValue = emptyList<AppInfo>(),
-        key1 = visibleApps
+        key1 = visibleApps,
+        key2 = appearance.dockSlots
     ) {
-        value = repository.resolveDockApps(visibleApps)
+        value = repository.resolveDockApps(visibleApps, appearance.dockSlots)
     }
 
-    val pages = remember(visibleApps) { visibleApps.chunked(PAGE_SIZE) }
+    val pages = remember(visibleApps, appearance.homeColumns) {
+        visibleApps.chunked(appearance.homeColumns * HOME_ROWS)
+    }
     val pageCount = maxOf(pages.size, 1)
     val pagerState = rememberPagerState(pageCount = { pageCount })
 
@@ -93,6 +119,7 @@ fun HomeScreen() {
     var drawerOpen by remember { mutableStateOf(false) }
     var focusSearch by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    var studioOpen by remember { mutableStateOf(false) }
     val showDrawer by remember { derivedStateOf { drawerProgress.value > 0f } }
 
     fun openDrawer(withSearch: Boolean) {
@@ -111,8 +138,9 @@ fun HomeScreen() {
         }
     }
 
-    // Tombol kembali menutup drawer dulu, bukan keluar dari Home.
-    BackHandler(enabled = drawerOpen) { closeDrawer() }
+    // Tombol kembali menutup lapisan paling atas dulu, bukan keluar dari Home.
+    BackHandler(enabled = studioOpen) { studioOpen = false }
+    BackHandler(enabled = drawerOpen && !studioOpen) { closeDrawer() }
 
     val onLaunch: (AppInfo) -> Unit = { app ->
         scope.launch { prefs.recordLaunch(app.packageName) }
@@ -122,6 +150,8 @@ fun HomeScreen() {
     Box(modifier = Modifier.fillMaxSize()) {
         ParallaxWallpaper(
             pageOffset = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
+            wallpaperPath = appearance.wallpaperPath,
+            blurIntensity = appearance.blurIntensity,
             blurProgress = { drawerProgress.value }
         )
 
@@ -197,6 +227,7 @@ fun HomeScreen() {
             ) { page ->
                 AppPage(
                     apps = pages.getOrElse(page) { emptyList() },
+                    columns = appearance.homeColumns,
                     onLaunch = onLaunch
                 )
             }
@@ -241,6 +272,45 @@ fun HomeScreen() {
                 }
             )
         }
+
+        AnimatedVisibility(
+            visible = studioOpen,
+            modifier = Modifier.fillMaxSize(),
+            enter = fadeIn(tween(240)) +
+                slideInVertically(tween(320, easing = FastOutSlowInEasing)) { it / 8 },
+            exit = fadeOut(tween(200)) +
+                slideOutVertically(tween(260)) { it / 8 }
+        ) {
+            PersonalizationStudio(
+                appearance = appearance,
+                previewApps = visibleApps,
+                onWallpaperPicked = { uri ->
+                    scope.launch { appearancePrefs.saveWallpaper(uri) }
+                },
+                onResetWallpaper = {
+                    scope.launch { appearancePrefs.resetWallpaper() }
+                },
+                onIconScale = { value ->
+                    scope.launch { appearancePrefs.setIconScale(value) }
+                },
+                onIconShape = { shape ->
+                    scope.launch { appearancePrefs.setIconShape(shape) }
+                },
+                onLabelScale = { value ->
+                    scope.launch { appearancePrefs.setLabelScale(value) }
+                },
+                onHomeColumns = { value ->
+                    scope.launch { appearancePrefs.setHomeColumns(value) }
+                },
+                onDockSlots = { value ->
+                    scope.launch { appearancePrefs.setDockSlots(value) }
+                },
+                onBlur = { value ->
+                    scope.launch { appearancePrefs.setBlurIntensity(value) }
+                },
+                onClose = { studioOpen = false }
+            )
+        }
     }
 
     if (showMenu) {
@@ -263,6 +333,10 @@ fun HomeScreen() {
                     Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             },
+            onOpenStudio = {
+                showMenu = false
+                studioOpen = true
+            },
             onDismiss = { showMenu = false }
         )
     }
@@ -271,15 +345,18 @@ fun HomeScreen() {
 @Composable
 private fun AppPage(
     apps: List<AppInfo>,
+    columns: Int,
     onLaunch: (AppInfo) -> Unit
 ) {
+    val iconSize = if (columns >= 5) 52.dp else 60.dp
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        apps.chunked(COLUMNS).forEach { row ->
+        apps.chunked(columns).forEach { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly
@@ -287,7 +364,7 @@ private fun AppPage(
                 row.forEach { app ->
                     AppIcon(
                         app = app,
-                        iconSize = 60.dp,
+                        iconSize = iconSize,
                         showLabel = true,
                         onClick = { onLaunch(app) }
                     )

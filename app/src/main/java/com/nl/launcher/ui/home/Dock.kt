@@ -48,7 +48,7 @@ fun Dock(
         apps.forEach { app ->
             AppIcon(
                 app = app,
-                iconSize = 50.dp,
+                iconSize = if (apps.size >= 5) 40.dp else 46.dp,
                 showLabel = false,
                 onClick = { onLaunch(app) }
             )
@@ -61,7 +61,7 @@ fun Dock(
 private fun DrawerButton(onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(50.dp)
+            .size(44.dp)
             .clip(CircleShape)
             .background(NlColors.CyanDim)
             .clickable(onClick = onClick),

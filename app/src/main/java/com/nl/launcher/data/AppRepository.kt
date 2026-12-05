@@ -43,7 +43,7 @@ class AppRepository(private val context: Context) {
      * Dock default: dialer, SMS, kamera, browser jika terpasang.
      * Sisanya diisi dari daftar aplikasi biasa.
      */
-    suspend fun resolveDockApps(apps: List<AppInfo>): List<AppInfo> = withContext(Dispatchers.IO) {
+    suspend fun resolveDockApps(apps: List<AppInfo>, count: Int): List<AppInfo> = withContext(Dispatchers.IO) {
         val candidates = listOf(
             Intent(Intent.ACTION_DIAL),
             Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")),
@@ -59,7 +59,7 @@ class AppRepository(private val context: Context) {
         }
         val rest = apps.filter { app -> picked.none { it.packageName == app.packageName } }
 
-        (picked + rest).take(DOCK_SIZE)
+        (picked + rest).take(count)
     }
 
     private fun categoryOf(info: ApplicationInfo): AppCategory = when (info.category) {

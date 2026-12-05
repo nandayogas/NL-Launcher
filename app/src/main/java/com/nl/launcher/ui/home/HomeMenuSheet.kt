@@ -26,6 +26,7 @@ fun HomeMenuSheet(
     onOpenDrawer: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenHomeSettings: () -> Unit,
+    onOpenStudio: () -> Unit,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
@@ -48,6 +49,7 @@ fun HomeMenuSheet(
 
             MenuRow(label = "Buka App Drawer", onClick = onOpenDrawer)
             MenuRow(label = "Pencarian", onClick = onOpenSearch)
+            MenuRow(label = "Personalisasi", onClick = onOpenStudio)
             MenuRow(label = "Pengaturan Home Android", onClick = onOpenHomeSettings)
 
             Spacer(Modifier.height(20.dp))

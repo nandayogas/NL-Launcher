@@ -30,12 +30,16 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -90,11 +94,24 @@ fun AppDrawer(
     onColumnsChange: (Int) -> Unit,
     onSortChange: (SortMode) -> Unit,
     onClose: () -> Unit,
+    focusSearch: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(DrawerFilter.ALL) }
     var pendingApp by remember { mutableStateOf<AppInfo?>(null) }
+
+    val searchFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(focusSearch) {
+        if (focusSearch) {
+            // Fokus hanya bisa diminta setelah field tampil; abaikan jika belum siap.
+            runCatching {
+                searchFocus.requestFocus()
+                keyboard?.show()
+            }
+        }
+    }
 
     val shownApps = remember(apps, hiddenPackages, query, filter, sortMode, recentPackages) {
         val base = if (filter == DrawerFilter.HIDDEN) {
@@ -163,7 +180,9 @@ fun AppDrawer(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(searchFocus),
             placeholder = { Text("Cari aplikasi…", color = NlColors.Silver) },
             singleLine = true,
             shape = RoundedCornerShape(20.dp),

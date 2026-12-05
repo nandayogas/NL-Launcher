@@ -1,15 +1,15 @@
 package com.nl.launcher.ui.home
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,22 +22,30 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.nl.launcher.data.AppInfo
 import com.nl.launcher.data.AppRepository
+import com.nl.launcher.data.DoubleTapAction
 import com.nl.launcher.data.DrawerPreferences
+import com.nl.launcher.data.GesturePreferences
 import com.nl.launcher.data.SortMode
 import com.nl.launcher.data.launchApp
 import com.nl.launcher.ui.drawer.AppDrawer
+import com.nl.launcher.ui.theme.NlColors
 import kotlinx.coroutines.launch
 
 private const val PAGE_SIZE = 16
@@ -48,8 +56,13 @@ private const val COLUMNS = 4
 fun HomeScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
+    val swipeThresholdPx = with(density) { 80.dp.toPx() }
+
     val repository = remember(context) { AppRepository(context.applicationContext) }
     val prefs = remember(context) { DrawerPreferences(context.applicationContext) }
+    val gestures = remember(context) { GesturePreferences(context.applicationContext) }
 
     val allApps by produceState(initialValue = emptyList<AppInfo>(), key1 = repository) {
         value = repository.loadLaunchableApps()
@@ -58,6 +71,8 @@ fun HomeScreen() {
     val recent by prefs.recentPackages.collectAsState(initial = emptyList())
     val columns by prefs.gridColumns.collectAsState(initial = 4)
     val sortMode by prefs.sortMode.collectAsState(initial = SortMode.AZ)
+    val doubleTapAction by gestures.doubleTapAction.collectAsState(initial = DoubleTapAction.NONE)
+    val currentDoubleTap by rememberUpdatedState(doubleTapAction)
 
     val visibleApps = remember(allApps, hidden) {
         allApps.filter { it.packageName !in hidden }
@@ -73,15 +88,31 @@ fun HomeScreen() {
     val pageCount = maxOf(pages.size, 1)
     val pagerState = rememberPagerState(pageCount = { pageCount })
 
+    // 0f = Home, 1f = App Drawer. Nilai ini mengikuti jari saat swipe up.
+    val drawerProgress = remember { Animatable(0f) }
     var drawerOpen by remember { mutableStateOf(false) }
-    val drawerProgress by animateFloatAsState(
-        targetValue = if (drawerOpen) 1f else 0f,
-        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
-        label = "drawerProgress"
-    )
+    var focusSearch by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
+    val showDrawer by remember { derivedStateOf { drawerProgress.value > 0f } }
+
+    fun openDrawer(withSearch: Boolean) {
+        drawerOpen = true
+        focusSearch = withSearch
+        scope.launch {
+            drawerProgress.animateTo(1f, tween(durationMillis = 420, easing = FastOutSlowInEasing))
+        }
+    }
+
+    fun closeDrawer() {
+        drawerOpen = false
+        focusSearch = false
+        scope.launch {
+            drawerProgress.animateTo(0f, tween(durationMillis = 320, easing = FastOutSlowInEasing))
+        }
+    }
 
     // Tombol kembali menutup drawer dulu, bukan keluar dari Home.
-    BackHandler(enabled = drawerOpen) { drawerOpen = false }
+    BackHandler(enabled = drawerOpen) { closeDrawer() }
 
     val onLaunch: (AppInfo) -> Unit = { app ->
         scope.launch { prefs.recordLaunch(app.packageName) }
@@ -90,7 +121,16 @@ fun HomeScreen() {
 
     Box(modifier = Modifier.fillMaxSize()) {
         ParallaxWallpaper(
-            pageOffset = { pagerState.currentPage + pagerState.currentPageOffsetFraction }
+            pageOffset = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
+            blurProgress = { drawerProgress.value }
+        )
+
+        // Lapisan gelap tambahan agar fokus ke drawer tetap terasa di Android 10–11 (tanpa blur).
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = drawerProgress.value * 0.45f }
+                .background(NlColors.Obsidian)
         )
 
         // Home mengecil dan meredup saat drawer terbuka.
@@ -99,10 +139,52 @@ fun HomeScreen() {
                 .fillMaxSize()
                 .systemBarsPadding()
                 .graphicsLayer {
-                    val scale = 1f - 0.05f * drawerProgress
+                    val scale = 1f - 0.05f * drawerProgress.value
                     scaleX = scale
                     scaleY = scale
-                    alpha = 1f - 0.4f * drawerProgress
+                    alpha = 1f - 0.4f * drawerProgress.value
+                }
+                // Swipe vertikal: naik = buka drawer (mengikuti jari), turun = pencarian.
+                .pointerInput(Unit) {
+                    var totalDrag = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { totalDrag = 0f },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            totalDrag += dragAmount
+                            if (dragAmount < 0f) {
+                                scope.launch {
+                                    drawerProgress.snapTo(
+                                        (drawerProgress.value - dragAmount / screenHeightPx)
+                                            .coerceIn(0f, 1f)
+                                    )
+                                }
+                            }
+                        },
+                        onDragEnd = {
+                            when {
+                                totalDrag < -swipeThresholdPx || drawerProgress.value > 0.3f -> {
+                                    if (totalDrag < 0f) openDrawer(withSearch = false) else closeDrawer()
+                                }
+                                totalDrag > swipeThresholdPx -> openDrawer(withSearch = true)
+                                else -> closeDrawer()
+                            }
+                        },
+                        onDragCancel = { closeDrawer() }
+                    )
+                }
+                // Ketuk dua kali dan tekan lama di area Home.
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            when (currentDoubleTap) {
+                                DoubleTapAction.OPEN_DRAWER -> openDrawer(withSearch = false)
+                                DoubleTapAction.OPEN_SEARCH -> openDrawer(withSearch = true)
+                                DoubleTapAction.NONE -> Unit
+                            }
+                        },
+                        onLongPress = { showMenu = true }
+                    )
                 }
         ) {
             ClockHeader()
@@ -127,27 +209,21 @@ fun HomeScreen() {
             Dock(
                 apps = dockApps,
                 onLaunch = onLaunch,
-                onOpenDrawer = { drawerOpen = true },
+                onOpenDrawer = { openDrawer(withSearch = false) },
                 modifier = Modifier.padding(bottom = 12.dp)
             )
         }
 
-        AnimatedVisibility(
-            visible = drawerOpen,
-            modifier = Modifier.fillMaxSize(),
-            enter = fadeIn(tween(260)) +
-                slideInVertically(tween(420, easing = FastOutSlowInEasing)) { it / 6 },
-            exit = fadeOut(tween(220)) +
-                slideOutVertically(tween(300)) { it / 6 }
-        ) {
+        if (showDrawer) {
             AppDrawer(
                 apps = allApps,
                 hiddenPackages = hidden,
                 recentPackages = recent,
                 columns = columns,
                 sortMode = sortMode,
+                focusSearch = focusSearch,
                 onLaunch = { app ->
-                    drawerOpen = false
+                    closeDrawer()
                     onLaunch(app)
                 },
                 onToggleHidden = { app, hide ->
@@ -159,9 +235,36 @@ fun HomeScreen() {
                 onSortChange = { mode ->
                     scope.launch { prefs.setSortMode(mode) }
                 },
-                onClose = { drawerOpen = false }
+                onClose = { closeDrawer() },
+                modifier = Modifier.graphicsLayer {
+                    translationY = (1f - drawerProgress.value) * screenHeightPx
+                }
             )
         }
+    }
+
+    if (showMenu) {
+        HomeMenuSheet(
+            doubleTapAction = doubleTapAction,
+            onDoubleTapChange = { action ->
+                scope.launch { gestures.setDoubleTapAction(action) }
+            },
+            onOpenDrawer = {
+                showMenu = false
+                openDrawer(withSearch = false)
+            },
+            onOpenSearch = {
+                showMenu = false
+                openDrawer(withSearch = true)
+            },
+            onOpenHomeSettings = {
+                showMenu = false
+                context.startActivity(
+                    Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            },
+            onDismiss = { showMenu = false }
+        )
     }
 }
 
